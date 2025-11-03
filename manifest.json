@@ -1,0 +1,23 @@
+{
+  "name": "Disegno Sinistri",
+  "short_name": "Disegno",
+  "description": "App per disegnare schizzi di incidenti stradali.",
+  "start_url": ".",
+  "display": "fullscreen",
+  "background_color": "#facc15",
+  "theme_color": "#facc15",
+  "icons": [
+    {
+      "src": "https://placehold.co/192x192/facc15/374151?text=✏️",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://placehold.co/512x512/facc15/374151?text=✏️",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ]
+}

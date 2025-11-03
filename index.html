@@ -1,0 +1,1780 @@
+<!DOCTYPE html>
+<html lang="it" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <title>Foglio di Disegno PWA</title>
+    
+    <!-- *** INIZIO MODIFICHE PWA *** -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#facc15"> <!-- Sfondo giallo per UI browser -->
+    <!-- *** FINE MODIFICHE PWA *** -->
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* CSS Base */
+        html, body {
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* Impedisce lo scroll della pagina */
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6; /* Sfondo grigio chiaro */
+        }
+        
+        #canvasContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            touch-action: none; /* Fondamentale per il touch */
+            background-color: #ffffff; /* Sfondo bianco del "foglio" */
+            overflow: hidden;
+        }
+
+        /* Stile per i canvas sovrapposti */
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #gridCanvas {
+            z-index: 0; /* Livello più basso */
+            background-color: #ffffff; /* Sfondo bianco anche per la griglia */
+        }
+        
+        #objectCanvas {
+            z-index: 1; /* Livello intermedio per gli oggetti */
+        }
+
+        #drawingCanvas {
+            z-index: 2; /* Livello più alto per il disegno a mano */
+        }
+        
+        /* Cursore personalizzato */
+        #brushCursor {
+            position: absolute;
+            z-index: 1000;
+            background-color: rgba(0, 0, 0, 0.3);
+            border-radius: 50%;
+            pointer-events: none; /* Non deve intercettare il mouse */
+            transform: translate(-50%, -50%); /* Centra sul puntatore */
+            display: none; /* Nascosto di default */
+        }
+        
+        #canvasContainer:hover #brushCursor {
+            display: block; /* Mostra solo in hover sul canvas */
+        }
+        
+        /* --- MODIFICA LAYOUT BARRA STRUMENTI --- */
+        #toolbarWrapper {
+            position: absolute;
+            top: 1rem; /* 16px */
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 100;
+            display: flex;
+            align-items: flex-start;
+            gap: 0.5rem; /* Spazio tra barra e pulsante toggle */
+            
+            /* *** INIZIO MODIFICA RESPONSIVE *** */
+            /* Assicura che il wrapper non sia più largo dello schermo */
+            max-width: calc(100vw - 1rem); /* 0.5rem di margine per lato */
+            /* *** FINE MODIFICA RESPONSIVE *** */
+        }
+        
+        #toolbarContent {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem; /* 8px */
+            background-color: white;
+            border-radius: 0.5rem; /* rounded-lg */
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e5e7eb; /* Bordo grigio chiaro */
+            padding: 0.5rem; /* 8px */
+            
+            /* Transizioni per chiusura */
+            transition: max-width 0.3s ease-in-out, opacity 0.3s ease-in-out, padding 0.3s ease-in-out;
+            overflow: hidden; /* Mantenuto per l'animazione di chiusura */
+            white-space: nowrap; /* Impedisce al contenuto di andare a capo */
+            max-width: 1000px; /* Valore grande per stato aperto */
+            
+            /* *** INIZIO MODIFICA RESPONSIVE *** */
+            /* Aggiunge scroll orizzontale se i pulsanti non entrano */
+            overflow-x: auto;
+            /* Assicura che il contenuto non superi il wrapper */
+            max-width: 100%; 
+            /* *** FINE MODIFICA RESPONSIVE *** */
+        }
+
+        #toolbarContent.closed {
+            max-width: 0;
+            padding-left: 0;
+            padding-right: 0;
+            opacity: 0;
+            border: none;
+            pointer-events: none;
+            
+            /* *** INIZIO MODIFICA RESPONSIVE *** */
+            /* Nasconde lo scroll quando chiuso */
+            overflow-x: hidden;
+            /* *** FINE MODIFICA RESPONSIVE *** */
+        }
+        /* --- FINE MODIFICA --- */
+
+
+        /* Stile base per pulsanti barra strumenti */
+        .tool-button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 2.5rem; /* 40px */
+            height: 2.5rem; /* 40px */
+            padding: 0;
+            border: none;
+            border-radius: 0.375rem; /* rounded-md */
+            background-color: #f3f4f6; /* grigio chiaro */
+            color: #374151; /* grigio scuro */
+            cursor: pointer;
+            transition: all 0.2s ease-in-out;
+            flex-shrink: 0; /* Impedisce al pulsante di stringersi */
+        }
+        
+        .tool-button:hover:not(:disabled) {
+            background-color: #e5e7eb; /* grigio più scuro al hover */
+            color: #1f293d;
+        }
+        
+        .tool-button:focus {
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.5); /* Anello focus blu */
+        }
+
+        /* Stile pulsante ATTIVO */
+        .tool-button.active {
+            background-color: #dbeafe; /* Blu chiaro */
+            color: #2563eb; /* Blu scuro */
+            box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.05);
+        }
+
+        /* Stile pulsante PERICOLO (Cestino, Pulisci) */
+        .tool-button.danger {
+            background-color: #fee2e2; /* Rosso chiaro */
+            color: #b91c1c; /* Rosso scuro */
+        }
+        .tool-button.danger:hover:not(:disabled) {
+            background-color: #fecaca;
+        }
+        
+        .tool-button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            background-color: #f3f4f6;
+            color: #9ca3af;
+        }
+        
+        /* Stile per pulsante toggle separato */
+        #toggleToolbarButton {
+            background-color: white;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Nuovo stile per pulsanti modale con testo */
+        .modal-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.5rem 1rem; /* 8px 16px */
+            border: none;
+            border-radius: 0.375rem; /* rounded-md */
+            background-color: #f3f4f6; /* grigio chiaro */
+            color: #374151; /* grigio scuro */
+            cursor: pointer;
+            transition: all 0.2s ease-in-out;
+            font-weight: 500;
+            font-size: 0.875rem; /* 14px */
+        }
+        
+        .modal-button:hover:not(:disabled) {
+            background-color: #e5e7eb; /* grigio più scuro al hover */
+            color: #1f293d;
+        }
+        
+        .modal-button:focus {
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.5); /* Anello focus blu */
+        }
+        
+        .modal-button.danger {
+            background-color: #fee2e2; /* Rosso chiaro */
+            color: #b91c1c; /* Rosso scuro */
+        }
+        .modal-button.danger:hover:not(:disabled) {
+            background-color: #fecaca;
+        }
+        
+        .modal-button.primary {
+            background-color: #3b82f6; /* Blu */
+            color: white;
+        }
+        .modal-button.primary:hover:not(:disabled) {
+            background-color: #2563eb;
+        }
+
+        /* Stile per input (slider e testo) */
+        .tool-input {
+            border: 1px solid #d1d5db; /* Bordo grigio */
+            border-radius: 0.375rem; /* rounded-md */
+            padding: 0.25rem 0.5rem;
+            color: #374151;
+        }
+        .tool-input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.5);
+        }
+        
+        /* Stile pannello veicoli */
+        #vehiclePanel {
+            position: absolute;
+            top: calc(1rem + 3.5rem); /* Sotto la barra principale */
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 99;
+            background-color: white;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e5e7eb;
+            padding: 0.5rem;
+            display: flex;
+            gap: 0.5rem;
+        }
+        
+        /* Stile barra strumenti oggetti */
+        #objectTools {
+            position: absolute;
+            top: calc(1rem + 3.5rem); /* Sotto la barra principale */
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 99;
+            background-color: white;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e5e7eb;
+            padding: 0.5rem;
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        /* *** INIZIO MODIFICA PWA: Stile per il popup di aggiornamento *** */
+        #updateModal {
+            position: fixed;
+            bottom: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 200;
+            background-color: #1f293d; /* Blu scuro */
+            color: white;
+            padding: 1rem 1.5rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            display: none; /* Nascosto di default */
+            align-items: center;
+            gap: 1rem;
+        }
+        #refreshButton {
+            padding: 0.5rem 1rem;
+            background-color: #3b82f6; /* Blu */
+            color: white;
+            border: none;
+            border-radius: 0.375rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        #refreshButton:hover {
+            background-color: #2563eb;
+        }
+        /* *** FINE MODIFICA PWA *** */
+
+    </style>
+</head>
+<body class="h-full antialiased">
+
+    <!-- Area Canvas -->
+    <div id="canvasContainer">
+        <canvas id="gridCanvas"></canvas>
+        <canvas id="objectCanvas"></canvas>
+        <canvas id="drawingCanvas"></canvas>
+        <div id="brushCursor"></div>
+    </div>
+
+    <!-- Barra Strumenti Principale (Wrapper) -->
+    <div id="toolbarWrapper">
+        <!-- Contenuto della barra (che si nasconde) -->
+        <div id="toolbarContent">
+            
+            <!-- Controlli Modalità -->
+            <button id="modeDraw" class="tool-button active" title="Disegna">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+            </button>
+            <button id="modeSelect" class="tool-button" title="Seleziona">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v7a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V3"/><path d="M7 16v-2a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M12 11V3"/><path d="m15 16-3 3-3-3"/></svg>
+            </button>
+            
+            <!-- Controlli Disegno (visibili in modalità 'draw') -->
+            <div id="drawTools" class="flex items-center gap-2 border-l border-gray-200 pl-2 ml-2">
+                <input id="colorPicker" type="color" value="#FF0000" class="tool-input w-12 h-10 p-1" title="Colore">
+                
+                <input id="brushSize" type="range" min="1" max="50" value="5" class="w-24" title="Spessore">
+                <span id="brushSizeLabel" class="text-sm text-gray-600 w-6 text-right">5</span>
+                
+                <button id="eraserButton" class="tool-button" title="Gomma">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21H7Z"/><path d="M18 9 9.5 17.5"/><path d="m14.5 4-5 5"/></svg>
+                </button>
+
+                <button id="stabilizeButton" class="tool-button" title="Stabilizza ultimo tratto" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6c2.5 0 5 2.5 8 2.5s5.5-2.5 8-2.5c2.5 0 5 2.5 8 2.5"/><path d="M3 18c2.5 0 5-2.5 8-2.5s5.5 2.5 8 2.5c2.5 0 5-2.5 8-2.5"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
+                </button>
+            </div>
+            
+            <!-- Controlli Oggetti (visibili in modalità 'select') -->
+            <div id="selectTools" class="flex items-center gap-2 border-l border-gray-200 pl-2 ml-2" style="display: none;">
+                <button id="toggleVehiclesButton" class="tool-button !bg-indigo-100 !text-indigo-700 hover:!bg-indigo-200" title="Veicoli">
+                    <span class="font-bold text-xl">V</span>
+                </button>
+                <button id="addTextButton" class="tool-button !bg-indigo-100 !text-indigo-700 hover:!bg-indigo-200" title="Aggiungi Testo">
+                    <span class="font-bold text-xl">A</span>
+                </button>
+            </div>
+            
+            <!-- Controlli Generali -->
+            <div class="flex items-center gap-2 border-l border-gray-200 pl-2 ml-2">
+                <button id="undoButton" class="tool-button" title="Annulla" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9H6.5a4.5 4.5 0 0 0 0 9H18"/><polyline points="11.5 14.5 6.5 9 11.5 3.5"/></svg>
+                </button>
+                <button id="redoButton" class="tool-button" title="Ripeti" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9h11.5a4.5 4.5 0 0 1 0 9H6"/><polyline points="12.5 14.5 17.5 9 12.5 3.5"/></svg>
+                </button>
+                <button id="toggleGridButton" class="tool-button active" title="Mostra/Nascondi Griglia">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/><path d="M3 15h18"/><path d="M10 3v18"/><path d="M15 3v18"/></svg>
+                </button>
+                <button id="clearButton" class="tool-button danger" title="Pulisci Foglio">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22h6a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v10"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M3 15h6"/><path d="m3 12 2.5 2.5L3 17"/><path d="m7 17 2.5-2.5L7 12"/></svg>
+                </button>
+                <button id="saveButton" class="tool-button !bg-green-100 !text-green-700 hover:!bg-green-200" title="Salva (JPG)">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </button>
+                
+                <!-- *** INIZIO MODIFICA: Pulsante PWA *** -->
+                <a id="openPWAButton"
+                   href="https://infomichelerosati.github.io/Incidenti/"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   class="tool-button !bg-purple-100 !text-purple-700 hover:!bg-purple-200"
+                   title="Apri PWA Sinistri">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                </a>
+                <!-- *** FINE MODIFICA *** -->
+            </div>
+            
+            <!-- Pulsante per chiudere/aprire (SPOSTATO FUORI) -->
+            <!-- <button id="toggleToolbarButton" ...>...</button> -->
+        </div>
+
+        <!-- Pulsante per chiudere/aprire (ORA È QUI, SEPARATO) -->
+        <button id="toggleToolbarButton" class="tool-button" title="Nascondi Barra">
+            <svg id="toggle-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="chevron-up"><polyline points="18 15 12 9 6 15"></polyline></svg>
+        </button>
+    </div>
+
+    <!-- Pannello Veicoli (Nascosto di default) -->
+    <div id="vehiclePanel" style="display: none;">
+        <!-- *** INIZIO MODIFICA: SVG VEICOLI AGGIORNATI *** -->
+        <button class="tool-button vehicle-button" data-type="car" title="Auto">
+            <!-- Auto (Più realistica) -->
+            <svg width="24" height="24" viewBox="0 0 40 70" fill="none" stroke="#374151" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6">
+                <rect x="5" y="1" width="30" height="68" rx="8" ry="8" fill="#e0e7ff" /> <!-- Corpo auto -->
+                <rect x="10" y="10" width="20" height="35" rx="4" ry="4" fill="#c7d2fe" /> <!-- Abitacolo -->
+                <line x1="5" y1="50" x2="35" y2="50" stroke-width="3" /> <!-- Paraurti posteriore -->
+                <line x1="5" y1="8" x2="35" y2="8" stroke-width="1" /> <!-- Griglia/luci ant. -->
+            </svg>
+        </button>
+        <button class="tool-button vehicle-button" data-type="van" title="Furgone">
+            <!-- Furgone -->
+            <svg width="24" height="24" viewBox="0 0 40 90" fill="none" stroke="#374151" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6">
+                <rect x="3" y="1" width="34" height="88" rx="6" ry="6" fill="#e0e7ff" /> <!-- Corpo furgone -->
+                <rect x="8" y="5" width="24" height="25" rx="2" ry="2" fill="#c7d2fe" /> <!-- Cabina -->
+                <line x1="3" y1="80" x2="37" y2="80" stroke-width="3" /> <!-- Portellone post. -->
+            </svg>
+        </button>
+        <button class="tool-button vehicle-button" data-type="moto" title="Moto">
+            <!-- Moto -->
+            <svg width="24" height="24" viewBox="0 0 20 50" fill="none" stroke="#374151" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6">
+                <rect x="6" y="1" width="8" height="48" rx="3" ry="3" fill="#e0e7ff" /> <!-- Corpo moto -->
+                <line x1="2" y1="8" x2="18" y2="8" stroke-width="3" /> <!-- Manubrio -->
+                <rect x="7" y="20" width="6" height="15" rx="1" fill="#c7d2fe" /> <!-- Sella -->
+            </svg>
+        </button>
+        <button class="tool-button vehicle-button" data-type="truck" title="Autocarro">
+            <!-- Autocarro -->
+            <svg width="24" height="24" viewBox="0 0 40 120" fill="none" stroke="#374151" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6">
+                <rect x="3" y="1" width="34" height="35" rx="5" ry="5" fill="#c7d2fe" /> <!-- Cabina -->
+                <rect x="3" y="40" width="34" height="79" rx="5" ry="5" fill="#e0e7ff" /> <!-- Rimorchio -->
+                <line x1="3" y1="110" x2="37" y2="110" stroke-width="3" /> <!-- Posteriore -->
+            </svg>
+        </button>
+        <!-- *** FINE MODIFICA *** -->
+    </div>
+    
+    <!-- Barra Strumenti Oggetto Selezionato (Nascosta di default) -->
+    <div id="objectTools" style="display: none;">
+        <button id="zoomInButton" class="tool-button" title="Ingrandisci">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button id="zoomOutButton" class="tool-button" title="Rimpicciolisci">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button id="deleteButton" class="tool-button danger" title="Elimina Oggetto">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+        </button>
+    </div>
+
+    <!-- Popup Conferma Pulisci -->
+    <div id="confirmClearModal" class="fixed inset-0 z-[200] bg-gray-500 bg-opacity-75 flex items-center justify-center p-4" style="display: none;">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-sm">
+            <h3 class="text-lg font-medium leading-6 text-gray-900">Conferma pulizia</h3>
+            <div class="mt-2">
+                <p class="text-sm text-gray-500">Sei sicuro di voler cancellare l'intero disegno? L'azione non può essere annullata.</p>
+            </div>
+            <div class="mt-5 sm:mt-6 flex justify-end gap-3">
+                <button id="cancelClear" type="button" class="modal-button">
+                    Annulla
+                </button>
+                <button id="confirmClear" type="button" class="modal-button danger">
+                    Conferma
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Popup Aggiungi Testo -->
+    <div id="addTextModal" class="fixed inset-0 z-[200] bg-gray-500 bg-opacity-75 flex items-center justify-center p-4" style="display: none;">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-sm">
+            <h3 class="text-lg font-medium leading-6 text-gray-900">Aggiungi Testo</h3>
+            <div class="mt-2">
+                <p class="text-sm text-gray-500">Inserisci il testo da aggiungere al disegno.</p>
+                <input id="textInput" type="text" class="tool-input w-full mt-2" placeholder="Scrivi qui...">
+            </div>
+            <div class="mt-5 sm:mt-6 flex justify-end gap-3">
+                <button id="cancelText" type="button" class="modal-button">
+                    Annulla
+                </button>
+                <button id="confirmText" type="button" class="modal-button primary">
+                    Aggiungi
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- *** INIZIO MODIFICA PWA: Popup di aggiornamento *** -->
+    <div id="updateModal">
+        <span>Nuova versione disponibile!</span>
+        <button id="refreshButton">Ricarica</button>
+    </div>
+    <!-- *** FINE MODIFICA PWA *** -->
+
+
+    <script>
+        // Costanti Globali
+        const GRID_SIZE = 20; // Dimensione griglia in pixel
+        const GRID_COLOR = '#e5e7eb'; // Colore griglia
+        const STABILIZE_TOLERANCE = 2.5; // Tolleranza per la stabilizzazione
+        const ROTATE_HANDLE_SIZE = 8; // Dimensione maniglia rotazione
+        const ROTATE_HANDLE_OFFSET = 25; // Distanza maniglia rotazione
+        const RESIZE_HANDLE_SIZE = 6; // *** NUOVO: Dimensione maniglie ridimensionamento ***
+        
+        // *** NUOVO: Cursori per ridimensionamento ***
+        const baseCursors = {
+            t: 'ns-resize',
+            b: 'ns-resize',
+            l: 'ew-resize',
+            r: 'ew-resize',
+            tl: 'nwse-resize',
+            br: 'nwse-resize',
+            tr: 'nesw-resize',
+            bl: 'nesw-resize'
+        };
+
+        // Elementi UI Principali
+        const toolbarWrapper = document.getElementById('toolbarWrapper');
+        const toolbarContent = document.getElementById('toolbarContent');
+        const toggleToolbarButton = document.getElementById('toggleToolbarButton');
+        const toggleIcon = document.getElementById('toggle-icon');
+        
+        // Modalità
+        const modeDrawButton = document.getElementById('modeDraw');
+        const modeSelectButton = document.getElementById('modeSelect');
+        const drawTools = document.getElementById('drawTools');
+        const selectTools = document.getElementById('selectTools');
+        
+        // Strumenti Disegno
+        const colorPicker = document.getElementById('colorPicker');
+        const brushSize = document.getElementById('brushSize');
+        const brushSizeLabel = document.getElementById('brushSizeLabel');
+        const eraserButton = document.getElementById('eraserButton');
+        const brushCursor = document.getElementById('brushCursor');
+        const stabilizeButton = document.getElementById('stabilizeButton');
+
+        // Strumenti Oggetti
+        const toggleVehiclesButton = document.getElementById('toggleVehiclesButton');
+        const vehiclePanel = document.getElementById('vehiclePanel');
+        const vehicleButtons = document.querySelectorAll('.vehicle-button');
+        const addTextButton = document.getElementById('addTextButton');
+        
+        // Strumenti Oggetto Selezionato
+        const objectTools = document.getElementById('objectTools');
+        const zoomInButton = document.getElementById('zoomInButton');
+        const zoomOutButton = document.getElementById('zoomOutButton');
+        const deleteButton = document.getElementById('deleteButton');
+
+        // Strumenti Generali
+        const undoButton = document.getElementById('undoButton');
+        const redoButton = document.getElementById('redoButton');
+        const saveButton = document.getElementById('saveButton');
+        const clearButton = document.getElementById('clearButton');
+        const toggleGridButton = document.getElementById('toggleGridButton');
+        
+        // Popup Pulisci
+        const confirmClearModal = document.getElementById('confirmClearModal');
+        const cancelClear = document.getElementById('cancelClear');
+        const confirmClear = document.getElementById('confirmClear');
+
+        // Popup Testo
+        const addTextModal = document.getElementById('addTextModal');
+        const textInput = document.getElementById('textInput');
+        const cancelText = document.getElementById('cancelText');
+        const confirmText = document.getElementById('confirmText');
+
+        // Canvas e Contesti
+        const canvasContainer = document.getElementById('canvasContainer');
+        const gridCanvas = document.getElementById('gridCanvas');
+        const gridCtx = gridCanvas.getContext('2d');
+        const objectCanvas = document.getElementById('objectCanvas');
+        const objCtx = objectCanvas.getContext('2d');
+        const canvas = document.getElementById('drawingCanvas'); // Canvas disegno
+        const ctx = canvas.getContext('2d');
+
+        // Stato Applicazione
+        let isDrawing = false;
+        let isDragging = false;
+        let isRotating = false;
+        let isResizing = false; // *** NUOVO: Stato per ridimensionamento ***
+        let resizeHandle = null; // *** NUOVO: Maniglia trascinata (es. 'tl', 'r') ***
+        let currentMode = 'draw'; // 'draw' o 'select'
+        let isErasing = false;
+        let showGrid = true;
+        
+        let lastX = 0;
+        let lastY = 0;
+
+        // Stato Oggetti
+        let stamps = []; // Array per memorizzare gli oggetti (veicoli, testo)
+        let selectedStamp = null;
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+        const baseStampSize = { car: 50, van: 60, moto: 20, truck: 60, text: 100 };
+        const aspectRatios = { car: 2, van: 2, moto: 3, truck: 2.67, text: 5 }; // height/width approssimativi
+        let textPlacementCallback = null; // Per posizionare il testo dopo il popup
+        
+        // Cache per SVG (per performance)
+        const svgCache = {};
+        let svgLoadPromises = []; 
+        
+        // Stato Cronologia (Undo/Redo)
+        let historyStack = [];
+        let redoStack = [];
+        let lastRawPath = []; // Per la stabilizzazione
+
+        // --- INIZIALIZZAZIONE ---
+
+        document.addEventListener('DOMContentLoaded', () => {
+            resizeCanvas();
+            drawGrid();
+            updateBrushCursor();
+            updateHistoryButtons();
+            
+            // Pre-carica SVG nella cache
+            preloadSVGs();
+
+            // Listeners Eventi
+            window.addEventListener('resize', resizeCanvas);
+            
+            // Eventi Mouse Canvas
+            canvasContainer.addEventListener('mousedown', startAction);
+            canvasContainer.addEventListener('mousemove', drawOrDrag);
+            canvasContainer.addEventListener('mouseup', endAction);
+            canvasContainer.addEventListener('mouseleave', endAction);
+            canvasContainer.addEventListener('mousemove', updateBrushCursorPosition);
+            canvasContainer.addEventListener('mouseenter', () => {
+                if (currentMode === 'draw') brushCursor.style.display = 'block';
+            });
+            canvasContainer.addEventListener('mouseleave', () => {
+                brushCursor.style.display = 'none';
+            });
+            
+            // Eventi Touch Canvas
+            canvasContainer.addEventListener('touchstart', startAction);
+            canvasContainer.addEventListener('touchmove', drawOrDrag);
+            canvasContainer.addEventListener('touchend', endAction);
+            canvasContainer.addEventListener('touchcancel', endAction);
+            
+            // Listeners Barra Strumenti
+            setupToolbarListeners();
+            
+            // Salva stato iniziale
+            saveState();
+
+            // *** INIZIO MODIFICA PWA: Registrazione Service Worker e Gestione Aggiornamenti ***
+            let newWorker;
+            const updateModal = document.getElementById('updateModal');
+            const refreshButton = document.getElementById('refreshButton');
+
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').then(reg => {
+                    console.log('Service Worker registrato:', reg);
+                    
+                    reg.addEventListener('updatefound', () => {
+                        console.log('Trovato nuovo Service Worker, installazione...');
+                        newWorker = reg.installing;
+                        
+                        newWorker.addEventListener('statechange', () => {
+                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                                // C'è un nuovo SW installato e in attesa
+                                console.log('Nuova versione disponibile, mostro popup.');
+                                updateModal.style.display = 'flex';
+                            }
+                        });
+                    });
+                }).catch(error => {
+                    console.error('Registrazione Service Worker fallita:', error);
+                });
+
+                // Listener per il pulsante di aggiornamento
+                refreshButton.addEventListener('click', () => {
+                    if (newWorker) {
+                        console.log('Invio skipWaiting al nuovo worker');
+                        newWorker.postMessage({ action: 'skipWaiting' });
+                        updateModal.style.display = 'none'; // Nascondi popup
+                    }
+                });
+
+                // Ricarica la pagina quando il nuovo SW ha preso il controllo
+                navigator.serviceWorker.addEventListener('controllerchange', () => {
+                    console.log('Nuovo Service Worker attivato, ricarico la pagina.');
+                    window.location.reload();
+                });
+            }
+            // *** FINE MODIFICA PWA ***
+        });
+        
+        // *** INIZIO MODIFICA ***
+        function preloadSVGs() {
+            // Disabilita temporaneamente il pulsante dei veicoli
+            toggleVehiclesButton.disabled = true;
+            
+            vehicleButtons.forEach(button => {
+                const type = button.dataset.type;
+                
+                // Clona l'elemento SVG per non modificare l'originale
+                const svgNode = button.querySelector('svg').cloneNode(true);
+                // Aggiungi l'attributo xmlns fondamentale
+                svgNode.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+                
+                // Serializza l'SVG in una stringa
+                const serializer = new XMLSerializer();
+                const svgString = serializer.serializeToString(svgNode);
+
+                const img = new Image();
+                
+                // Crea una promessa che si risolve quando l'immagine è carica
+                const loadPromise = new Promise((resolve, reject) => {
+                    img.onload = () => resolve(img);
+                    img.onerror = () => {
+                        console.error(`Failed to load SVG for: ${type}`);
+                        reject(new Error(`Image load error for ${type}`));
+                    };
+                });
+                
+                // Imposta la sorgente usando encodeURIComponent (più sicuro)
+                img.src = 'data:image/svg+xml,' + encodeURIComponent(svgString);
+
+                // Aggiungi la promessa all'array
+                svgLoadPromises.push(loadPromise);
+                
+                // Salva l'immagine (non ancora carica) nella cache
+                svgCache[type] = img;
+            });
+            
+            // Ri-abilita il pulsante solo quando tutte le immagini sono caricate
+            Promise.all(svgLoadPromises)
+                .then(() => {
+                    console.log("All SVGs preloaded successfully.");
+                    toggleVehiclesButton.disabled = false; // Abilita pulsante
+                })
+                .catch(error => {
+                    console.error("Error preloading SVGs:", error);
+                    // Gestisci errore, magari mostra un messaggio
+                });
+        }
+        // *** FINE MODIFICA ***
+
+        function setupToolbarListeners() {
+            // Pulsante Nascondi/Mostra Barra
+            toggleToolbarButton.addEventListener('click', () => {
+                // MODIFICA: agisce su toolbarContent, non toolbarWrapper
+                const isClosed = toolbarContent.classList.toggle('closed');
+                
+                toggleIcon.classList.toggle('chevron-up', !isClosed);
+                toggleIcon.classList.toggle('chevron-down', isClosed);
+                toggleToolbarButton.title = isClosed ? "Mostra Barra" : "Nascondi Barra";
+
+                // Chiudi anche i pannelli secondari
+                if (isClosed) {
+                    vehiclePanel.style.display = 'none';
+                    objectTools.style.display = 'none';
+                } else {
+                    // Ripristina visibilità pannelli in base allo stato
+                    if (currentMode === 'select' && toggleVehiclesButton.classList.contains('active')) {
+                        vehiclePanel.style.display = 'flex';
+                    }
+                    if (currentMode === 'select' && selectedStamp) {
+                        objectTools.style.display = 'flex';
+                    }
+                }
+            });
+
+            // Modalità
+            modeDrawButton.addEventListener('click', () => setMode('draw'));
+            modeSelectButton.addEventListener('click', () => setMode('select'));
+            
+            // Strumenti Disegno
+            colorPicker.addEventListener('input', () => {
+                isErasing = false;
+                eraserButton.classList.remove('active');
+                ctx.globalCompositeOperation = 'source-over';
+            });
+            brushSize.addEventListener('input', (e) => {
+                brushSizeLabel.textContent = e.target.value;
+                updateBrushCursor();
+            });
+            eraserButton.addEventListener('click', toggleEraser);
+            stabilizeButton.addEventListener('click', stabilizeLastPath);
+
+            // Strumenti Oggetti
+            toggleVehiclesButton.addEventListener('click', () => {
+                const isActive = toggleVehiclesButton.classList.toggle('active');
+                vehiclePanel.style.display = isActive ? 'flex' : 'none';
+            });
+            
+            vehicleButtons.forEach(button => {
+                button.addEventListener('click', () => {
+                    const type = button.dataset.type;
+                    const svg = svgCache[type];
+                    
+                    // Aggiungi controllo per verificare che l'SVG sia caricato
+                    if (!svg || !svg.complete || svg.naturalWidth === 0) {
+                        console.error(`SVG for ${type} is not ready or failed to load.`);
+                        // Opzionalmente mostra un errore all'utente
+                        return; // Non aggiungere l'oggetto
+                    }
+                    
+                    addStamp(type, svg, null);
+                    vehiclePanel.style.display = 'none'; // Chiudi pannello dopo selezione
+                    toggleVehiclesButton.classList.remove('active');
+                });
+            });
+            
+            addTextButton.addEventListener('click', () => {
+                addTextModal.style.display = 'flex';
+                textInput.value = '';
+                textInput.focus();
+            });
+
+            // Strumenti Oggetto Selezionato
+            zoomInButton.addEventListener('click', () => scaleSelected(1.1));
+            zoomOutButton.addEventListener('click', () => scaleSelected(0.9));
+            deleteButton.addEventListener('click', deleteSelected);
+
+            // Strumenti Generali
+            undoButton.addEventListener('click', undo);
+            redoButton.addEventListener('click', redo);
+            saveButton.addEventListener('click', saveImage);
+            clearButton.addEventListener('click', () => confirmClearModal.style.display = 'flex');
+            toggleGridButton.addEventListener('click', toggleGrid);
+            
+            // Gestione Popup Pulisci
+            cancelClear.addEventListener('click', () => confirmClearModal.style.display = 'none');
+            
+            // *** INIZIO MODIFICA ***
+            // Spostata la chiusura del modale *prima* del try...catch
+            // per garantire che si chiuda immediatamente al click.
+            confirmClear.addEventListener('click', () => {
+                confirmClearModal.style.display = 'none'; // Chiudi subito
+                try {
+                    clearAll();
+                } catch (e) {
+                    console.error("Errore durante clearAll:", e);
+                }
+                // Il blocco 'finally' non è più necessario qui
+            });
+            // *** FINE MODIFICA ***
+            
+            // Gestione Popup Testo
+            cancelText.addEventListener('click', () => {
+                addTextModal.style.display = 'none';
+                textPlacementCallback = null;
+            });
+            confirmText.addEventListener('click', handleTextConfirm);
+            textInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') handleTextConfirm();
+            });
+        }
+        
+        function handleTextConfirm() {
+            const text = textInput.value.trim();
+            if (text) {
+                // Prepara la funzione per posizionare il testo al prossimo click
+                textPlacementCallback = (x, y) => {
+                    const type = 'text';
+                    const newStamp = {
+                        id: Date.now(),
+                        type: type,
+                        svg: null, // Non usa SVG
+                        text: text, // Contenuto testo
+                        x: x,
+                        y: y,
+                        width: baseStampSize[type],
+                        height: baseStampSize[type] / aspectRatios[type],
+                        rotation: 0,
+                        fontSize: 20 // Dimensione font iniziale
+                    };
+                    stamps.push(newStamp);
+                    setSelected(newStamp);
+                    redrawObjectCanvas();
+                    saveState();
+                    textPlacementCallback = null; // Resetta callback
+                };
+                addTextModal.style.display = 'none';
+                
+                // Nasconde altri pannelli
+                vehiclePanel.style.display = 'none';
+                toggleVehiclesButton.classList.remove('active');
+                
+            } else {
+                textInput.focus();
+            }
+        }
+
+        // --- GESTIONE MODALITÀ ---
+
+        function setMode(mode) {
+            currentMode = mode;
+            setSelected(null); // Deseleziona tutto
+            
+            if (mode === 'draw') {
+                modeDrawButton.classList.add('active');
+                modeSelectButton.classList.remove('active');
+                drawTools.style.display = 'flex';
+                selectTools.style.display = 'none';
+                vehiclePanel.style.display = 'none'; // Nasconde pannello veicoli
+                toggleVehiclesButton.classList.remove('active');
+                canvasContainer.style.cursor = 'none'; // Cursore personalizzato
+                brushCursor.style.display = 'block';
+            } else { // mode === 'select'
+                modeDrawButton.classList.remove('active');
+                modeSelectButton.classList.add('active');
+                drawTools.style.display = 'none';
+                selectTools.style.display = 'flex';
+                canvasContainer.style.cursor = 'default';
+                brushCursor.style.display = 'none';
+            }
+        }
+        
+        function toggleEraser() {
+            isErasing = !isErasing;
+            eraserButton.classList.toggle('active', isErasing);
+            
+            if (isErasing) {
+                ctx.globalCompositeOperation = 'destination-out';
+            } else {
+                ctx.globalCompositeOperation = 'source-over';
+            }
+        }
+
+        // --- GESTIONE CANVAS E DISEGNO ---
+
+        function resizeCanvas() {
+            // Salva il disegno corrente
+            let drawingData = null;
+            if (canvas.width > 0 && canvas.height > 0) {
+                 drawingData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            }
+
+            const rect = canvasContainer.getBoundingClientRect();
+            
+            // Imposta dimensioni per tutti i canvas
+            gridCanvas.width = rect.width;
+            gridCanvas.height = rect.height;
+            objectCanvas.width = rect.width;
+            objectCanvas.height = rect.height;
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+
+            // Ripristina lo stile del contesto 2D
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = colorPicker.value;
+            ctx.lineWidth = brushSize.value;
+            if (isErasing) {
+                ctx.globalCompositeOperation = 'destination-out';
+            }
+            
+            // Ricarica il disegno
+            if (drawingData) {
+                ctx.putImageData(drawingData, 0, 0);
+            }
+            
+            // Ridisegna griglia e oggetti
+            drawGrid();
+            redrawObjectCanvas();
+        }
+
+        function drawGrid() {
+            gridCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
+            
+            if (!showGrid) return;
+            
+            gridCtx.strokeStyle = GRID_COLOR;
+            gridCtx.lineWidth = 1;
+
+            for (let x = GRID_SIZE; x < gridCanvas.width; x += GRID_SIZE) {
+                gridCtx.beginPath();
+                gridCtx.moveTo(x, 0);
+                gridCtx.lineTo(x, gridCanvas.height);
+                gridCtx.stroke();
+            }
+            for (let y = GRID_SIZE; y < gridCanvas.height; y += GRID_SIZE) {
+                gridCtx.beginPath();
+                gridCtx.moveTo(0, y);
+                gridCtx.lineTo(gridCanvas.width, y);
+                gridCtx.stroke();
+            }
+        }
+        
+        function toggleGrid() {
+            showGrid = !showGrid;
+            toggleGridButton.classList.toggle('active', showGrid);
+            drawGrid();
+        }
+
+        function clearAll() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            stamps = [];
+            setSelected(null);
+            redrawObjectCanvas();
+            // Resetta cronologia
+            historyStack = [];
+            redoStack = [];
+            saveState();
+            updateHistoryButtons();
+        }
+        
+        function saveImage() {
+            // Crea un canvas temporaneo per unire tutto
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+
+            // 1. Disegna sfondo bianco (per JPG)
+            tempCtx.fillStyle = '#FFFFFF';
+            tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            
+            // 2. Disegna la griglia (se visibile)
+            if (showGrid) {
+                tempCtx.drawImage(gridCanvas, 0, 0);
+            }
+            
+            // 3. Disegna gli oggetti (SENZA selezione)
+            const currentSelected = selectedStamp;
+            setSelected(null); // Deseleziona temporaneamente
+            redrawObjectCanvas(); // Ridisegna oggetti senza selezione
+            tempCtx.drawImage(objectCanvas, 0, 0);
+            setSelected(currentSelected); // Riseleziona
+            redrawObjectCanvas(); // Ridisegna oggetti CON selezione
+            
+            // 4. Disegna il disegno a mano libera
+            tempCtx.drawImage(canvas, 0, 0);
+
+            // 5. Crea e scarica il link
+            const link = document.createElement('a');
+            link.download = 'disegno_rilievo.jpg';
+            link.href = tempCanvas.toDataURL('image/jpeg', 0.9); // Qualità 90%
+            link.click();
+        }
+        
+        // --- GESTIONE AZIONI (Mouse/Touch) ---
+
+        function getCoords(e) {
+            e.preventDefault(); // Impedisce lo scroll durante il disegno
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function startAction(e) {
+            const { x, y } = getCoords(e);
+            
+            if (currentMode === 'draw') {
+                // Modalità Disegno
+                isDrawing = true;
+                [lastX, lastY] = [x, y];
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                
+                // Inizia a registrare il tracciato per la stabilizzazione
+                lastRawPath = [{ x, y }];
+                
+            } else {
+                // Modalità Selezione
+                
+                // 1. Controlla se si sta cliccando la maniglia di rotazione
+                if (selectedStamp) {
+                    const handlePos = getRotationHandlePosition(selectedStamp);
+                    const dx = x - handlePos.x;
+                    const dy = y - handlePos.y;
+                    if (dx * dx + dy * dy < (ROTATE_HANDLE_SIZE + 5) * (ROTATE_HANDLE_SIZE + 5)) { // +5 pixel di tolleranza
+                        isRotating = true;
+                        isDragging = false;
+                        document.body.style.cursor = 'grabbing';
+                        return; // Esce per non iniziare il trascinamento
+                    }
+                }
+
+                // *** INIZIO MODIFICA ***
+                // 2. Controlla se si sta cliccando una maniglia di ridimensionamento
+                if (selectedStamp) {
+                    const handle = getResizeHandleAt(x, y);
+                    if (handle) {
+                        isResizing = true;
+                        resizeHandle = handle;
+                        isDragging = false; // Assicura che non sia trascinamento
+                        document.body.style.cursor = baseCursors[handle] || 'default';
+                        canvasContainer.style.cursor = baseCursors[handle] || 'default';
+                        return; // Esce per iniziare il ridimensionamento
+                    }
+                }
+                // *** FINE MODIFICA ***
+                
+                // 3. Controlla se si sta posizionando un testo
+                if (textPlacementCallback) {
+                    textPlacementCallback(x, y);
+                    return;
+                }
+                
+                // 4. Controlla se si sta cliccando un oggetto (o nessuno)
+                const clickedStamp = getStampAt(x, y);
+                setSelected(clickedStamp);
+                
+                if (clickedStamp) {
+                    isDragging = true;
+                    // *** INIZIO MODIFICA: Logica di Drag Semplificata ***
+                    // Calcola l'offset del mouse rispetto al centro dell'oggetto
+                    dragOffsetX = x - clickedStamp.x;
+                    dragOffsetY = y - clickedStamp.y;
+                    // *** FINE MODIFICA ***
+                    document.body.style.cursor = 'grabbing';
+                }
+            }
+        }
+        
+        function drawOrDrag(e) {
+            // *** INIZIO MODIFICA (Aggiunto preventDefault) ***
+            e.preventDefault(); 
+            // *** FINE MODIFICA ***
+
+            const { x, y } = getCoords(e);
+            
+            // *** NUOVO: Dizionario cursori per rotazione ***
+            // (Anche se il browser non li ruota, impostiamo il tipo corretto)
+            const baseCursors = {
+                t: 'ns-resize', b: 'ns-resize', l: 'ew-resize', r: 'ew-resize',
+                tl: 'nwse-resize', br: 'nwse-resize', tr: 'nesw-resize', bl: 'nesw-resize'
+            };
+
+            if (currentMode === 'draw') {
+                // Modalità Disegno
+                if (!isDrawing) return;
+                
+                ctx.strokeStyle = isErasing ? '#000000' : colorPicker.value; // Gomma funziona sempre
+                ctx.lineWidth = brushSize.value;
+                
+                ctx.lineTo(x, y);
+                ctx.stroke();
+                
+                // Salva punto per stabilizzazione
+                lastRawPath.push({ x, y });
+                
+                [lastX, lastY] = [x, y];
+                
+            } else {
+                // Modalità Selezione
+                
+                // Aggiorna cursore se sopra un oggetto
+                const stampOver = getStampAt(x, y);
+                
+                // *** INIZIO MODIFICA: Logica cursore e ridimensionamento ***
+                if (isRotating && selectedStamp) {
+                    // Calcola nuovo angolo di rotazione
+                    const angle = Math.atan2(y - selectedStamp.y, x - selectedStamp.x);
+                    selectedStamp.rotation = angle - Math.PI / 2; // Sottrae 90 gradi per allineare la maniglia in alto
+                    redrawObjectCanvas();
+                }
+                else if (isResizing && selectedStamp) {
+                    // Imposta il cursore corretto durante il ridimensionamento
+                    canvasContainer.style.cursor = baseCursors[resizeHandle] || 'default';
+                
+                    // 1. Trova le coordinate del mouse relative al centro (non ruotato)
+                    const [relX, relY] = rotatePoint(x, y, selectedStamp.x, selectedStamp.y, -selectedStamp.rotation);
+                
+                    // 2. Trova i bordi attuali (non ruotati)
+                    let top = selectedStamp.y - selectedStamp.height / 2;
+                    let bottom = selectedStamp.y + selectedStamp.height / 2;
+                    let left = selectedStamp.x - selectedStamp.width / 2;
+                    let right = selectedStamp.x + selectedStamp.width / 2;
+                    
+                    const oldCenter = { x: selectedStamp.x, y: selectedStamp.y };
+                
+                    // 3. Modifica i bordi in base alla maniglia trascinata
+                    switch (resizeHandle) {
+                        case 't': top = relY; break;
+                        case 'b': bottom = relY; break;
+                        case 'l': left = relX; break;
+                        case 'r': right = relX; break;
+                        case 'tl': top = relY; left = relX; break;
+                        case 'tr': top = relY; right = relX; break;
+                        case 'bl': bottom = relY; left = relX; break;
+                        case 'br': bottom = relY; right = relX; break;
+                    }
+                
+                    // 4. Calcola nuovo centro e dimensioni (minimo 20px)
+                    let newWidth = Math.max(20, right - left);
+                    let newHeight = Math.max(20, bottom - top);
+                
+                    // 5. Corregge i bordi se la dimensione minima è scattata
+                    if (newWidth < 20) { if (resizeHandle.includes('l')) left = right - 20; else right = left + 20; }
+                    if (newHeight < 20) { if (resizeHandle.includes('t')) top = bottom - 20; else bottom = top + 20; }
+                    
+                    // 6. Calcola il nuovo centro (non ruotato)
+                    let newUnrotatedCenterX = left + newWidth / 2;
+                    let newUnrotatedCenterY = top + newHeight / 2;
+                    
+                    // 7. Calcola lo spostamento (delta) del centro
+                    const deltaX = newUnrotatedCenterX - oldCenter.x;
+                    const deltaY = newUnrotatedCenterY - oldCenter.y;
+                    
+                    // 8. Ruota lo spostamento per applicarlo al centro (in spazio canvas)
+                    const [rotatedDeltaX, rotatedDeltaY] = rotatePoint(deltaX, deltaY, 0, 0, selectedStamp.rotation);
+                    
+                    // 9. Applica le nuove proprietà
+                    selectedStamp.x = oldCenter.x + rotatedDeltaX;
+                    selectedStamp.y = oldCenter.y + rotatedDeltaY;
+                    selectedStamp.width = newWidth;
+                    selectedStamp.height = newHeight;
+                    
+                    // Se è testo, ricalcola il font size (in modo approssimativo)
+                    if (selectedStamp.type === 'text') {
+                        selectedStamp.fontSize = newHeight; 
+                    }
+
+                    redrawObjectCanvas();
+                }
+                else if (isDragging && selectedStamp) {
+                    // *** INIZIO MODIFICA: Logica di Drag Semplificata ***
+                    canvasContainer.style.cursor = 'grabbing';
+                    
+                    // Applica la nuova posizione del centro in base alla posizione del mouse
+                    // e all'offset calcolato all'inizio.
+                    selectedStamp.x = x - dragOffsetX;
+                    selectedStamp.y = y - dragOffsetY;
+                    
+                    redrawObjectCanvas();
+                    // *** FINE MODIFICA ***
+                } else {
+                    // Nessuna azione in corso, aggiorna solo il cursore
+                    const handle = getResizeHandleAt(x, y);
+                    if (handle) {
+                        canvasContainer.style.cursor = baseCursors[handle] || 'default';
+                    } else if (stampOver) {
+                        canvasContainer.style.cursor = 'grab';
+                    } else if (textPlacementCallback) {
+                        canvasContainer.style.cursor = 'crosshair';
+                    } else {
+                        canvasContainer.style.cursor = 'default';
+                    }
+                }
+                // *** FINE MODIFICA ***
+            }
+        }
+        
+        function endAction() {
+            if (currentMode === 'draw') {
+                if (isDrawing) {
+                    ctx.closePath();
+                    isDrawing = false;
+                    saveState(); // Salva lo stato dopo il disegno
+                    stabilizeButton.disabled = false; // Attiva stabilizzazione
+                }
+            } else {
+                // *** MODIFICA: Aggiunto controllo per isResizing ***
+                if (isDragging || isRotating || isResizing) {
+                    saveState(); // Salva lo stato dopo lo spostamento/rotazione/ridimensionamento
+                }
+                isDragging = false;
+                isRotating = false;
+                isResizing = false; // *** NUOVO ***
+                resizeHandle = null; // *** NUOVO ***
+                document.body.style.cursor = 'default';
+                canvasContainer.style.cursor = 'default';
+            }
+        }
+        
+        // --- GESTIONE OGGETTI (Stamps) ---
+
+        function addStamp(type, svg, text) {
+            // Posiziona al centro dello schermo
+            const x = canvas.width / 2;
+            const y = canvas.height / 2;
+            const width = baseStampSize[type];
+            const height = width * (aspectRatios[type] || 1);
+            
+            const newStamp = {
+                id: Date.now(),
+                type: type,
+                svg: svg,
+                text: text,
+                x: x,
+                y: y,
+                width: width,
+                height: height,
+                rotation: 0,
+                fontSize: (type === 'text') ? 20 : null
+            };
+            
+            stamps.push(newStamp);
+            setSelected(newStamp);
+            redrawObjectCanvas();
+            saveState();
+        }
+        
+        function getStampAt(x, y) {
+            // Cerca dall'ultimo aggiunto (il più in alto) al primo
+            for (let i = stamps.length - 1; i >= 0; i--) {
+                const stamp = stamps[i];
+                
+                // Ruota il punto (x, y) attorno al centro dello stamp (al contrario)
+                // per vedere se cade nel rettangolo non ruotato.
+                const [rotatedX, rotatedY] = rotatePoint(x, y, stamp.x, stamp.y, -stamp.rotation);
+
+                const halfWidth = stamp.width / 2;
+                const halfHeight = stamp.height / 2;
+
+                if (rotatedX >= stamp.x - halfWidth &&
+                    rotatedX <= stamp.x + halfWidth &&
+                    rotatedY >= stamp.y - halfHeight &&
+                    rotatedY <= stamp.y + halfHeight) {
+                    return stamp;
+                }
+            }
+            return null; // Nessun oggetto trovato
+        }
+        
+        // *** NUOVO: Controlla se il click è su una maniglia di ridimensionamento ***
+        function getResizeHandleAt(x, y) {
+            // *** MODIFICA: Aggiunto controllo per tipo testo ***
+            if (!selectedStamp || selectedStamp.type === 'text' || !selectedStamp.handles) return null;
+            
+            const handleRadiusSq = (RESIZE_HANDLE_SIZE + 3) * (RESIZE_HANDLE_SIZE + 3); // +3 pixel tolleranza
+
+            // Controlla maniglie di ridimensionamento
+            for (const [key, pos] of Object.entries(selectedStamp.handles)) {
+                const dx = x - pos.x;
+                const dy = y - pos.y;
+                if (dx * dx + dy * dy < handleRadiusSq) {
+                    return key; // Ritorna es. 'tl', 'r', 'b'
+                }
+            }
+            return null;
+        }
+        
+        function setSelected(stamp) {
+            // *** MODIFICA: Pulisce le maniglie dal vecchio oggetto selezionato ***
+            if (selectedStamp && selectedStamp.id !== (stamp ? stamp.id : null)) {
+                delete selectedStamp.handles;
+            }
+            selectedStamp = stamp;
+            updateObjectTools();
+            redrawObjectCanvas();
+        }
+
+        function scaleSelected(factor) {
+            if (!selectedStamp) return;
+            if (selectedStamp.type === 'text') {
+                selectedStamp.fontSize *= factor;
+                // Ricalcola Bounding Box per testo
+                objCtx.font = `${selectedStamp.fontSize}px Arial`;
+                const metrics = objCtx.measureText(selectedStamp.text);
+                selectedStamp.width = metrics.width;
+                selectedStamp.height = selectedStamp.fontSize; // Approssimazione
+            } else {
+                selectedStamp.width *= factor;
+                selectedStamp.height *= factor;
+            }
+            redrawObjectCanvas();
+            saveState(); // Salva dopo lo zoom
+        }
+
+        function deleteSelected() {
+            if (!selectedStamp) return;
+            stamps = stamps.filter(s => s.id !== selectedStamp.id);
+            setSelected(null);
+            redrawObjectCanvas();
+            saveState(); // Salva dopo la cancellazione
+        }
+        
+        function updateObjectTools() {
+            const disabled = (selectedStamp === null);
+            objectTools.style.display = disabled ? 'none' : 'flex';
+            
+            // Nasconde se la barra principale è chiusa
+            if (toolbarContent.classList.contains('closed')) {
+                objectTools.style.display = 'none';
+            }
+
+            zoomInButton.disabled = disabled;
+            zoomOutButton.disabled = disabled;
+            deleteButton.disabled = disabled;
+        }
+        
+        function redrawObjectCanvas() {
+            objCtx.clearRect(0, 0, objectCanvas.width, objectCanvas.height);
+            
+            stamps.forEach(stamp => {
+                objCtx.save();
+                
+                // Sposta il contesto al centro dell'oggetto
+                objCtx.translate(stamp.x, stamp.y);
+                objCtx.rotate(stamp.rotation);
+                
+                // Disegna l'oggetto (centrato sull'origine)
+                const x = -stamp.width / 2;
+                const y = -stamp.height / 2;
+                
+                if (stamp.type === 'text') {
+                    objCtx.fillStyle = colorPicker.value; // Usa colore corrente
+                    // *** MODIFICA: Usa l'altezza per calcolare il font-size ***
+                    objCtx.font = `${stamp.height}px Arial`; // Usa l'altezza del box
+                    objCtx.textAlign = 'center';
+                    objCtx.textBaseline = 'middle';
+                    
+                    // Ricalcola la larghezza basata sulla nuova altezza (per mantenere la scala)
+                    const metrics = objCtx.measureText(stamp.text);
+                    stamp.width = metrics.width; // Aggiorna la largh. del box
+                    
+                    objCtx.fillText(stamp.text, 0, 0);
+                } else {
+                    // *** INIZIO MODIFICA ***
+                    // Aggiungi un controllo di sicurezza qui
+                    if (stamp.svg && stamp.svg.complete && stamp.svg.naturalWidth > 0) {
+                        objCtx.drawImage(stamp.svg, x, y, stamp.width, stamp.height);
+                    } else {
+                        // Disegna un rettangolo di fallback se l'immagine è corrotta
+                        objCtx.strokeStyle = 'red';
+                        objCtx.lineWidth = 2;
+                        objCtx.strokeRect(x, y, stamp.width, stamp.height);
+                        objCtx.font = '12px Arial';
+                        objCtx.fillStyle = 'red';
+                        objCtx.textAlign = 'center';
+                        objCtx.textBaseline = 'middle';
+                        objCtx.fillText('!', 0, 0); // '!' al centro
+                    }
+                    // *** FINE MODIFICA ***
+                }
+                
+                objCtx.restore();
+            });
+            
+            // Disegna il riquadro di selezione se un oggetto è selezionato
+            if (selectedStamp) {
+                drawSelectionBox(selectedStamp);
+            }
+        }
+        
+        function drawSelectionBox(stamp) {
+            objCtx.save();
+            
+            // Sposta al centro e ruota
+            objCtx.translate(stamp.x, stamp.y);
+            objCtx.rotate(stamp.rotation);
+
+            const w = stamp.width;
+            const h = stamp.height;
+            const x = -w / 2;
+            const y = -h / 2;
+
+            // Disegna Bounding Box
+            objCtx.strokeStyle = '#3b82f6'; // Blu
+            objCtx.lineWidth = 2;
+            objCtx.setLineDash([6, 3]);
+            objCtx.strokeRect(x, y, stamp.width, stamp.height);
+            objCtx.setLineDash([]);
+            
+            // *** INIZIO MODIFICA: Disegna 8 maniglie di ridimensionamento SOLO se non è testo ***
+            if (stamp.type !== 'text') {
+                // Definisce le posizioni locali delle maniglie
+                const handlesLocal = {
+                    tl: { x: x, y: y },
+                    t:  { x: 0, y: y },
+                    tr: { x: w + x, y: y },
+                    l:  { x: x, y: 0 },
+                    r:  { x: w + x, y: 0 },
+                    bl: { x: x, y: h + y },
+                    b:  { x: 0, y: h + y },
+                    br: { x: w + x, y: h + y }
+                };
+                
+                // Oggetto per salvare le coordinate in spazio canvas (per click detection)
+                const handlesCanvas = {};
+
+                objCtx.fillStyle = 'white';
+                objCtx.strokeStyle = '#3b82f6';
+                objCtx.lineWidth = 1.5;
+
+                for (const [key, pos] of Object.entries(handlesLocal)) {
+                    // 1. Disegna la maniglia (in spazio locale ruotato)
+                    objCtx.beginPath();
+                    objCtx.arc(pos.x, pos.y, RESIZE_HANDLE_SIZE, 0, Math.PI * 2);
+                    objCtx.fill();
+                    objCtx.stroke();
+                    
+                    // 2. Calcola la posizione in spazio canvas
+                    // Ruota il punto locale (pos.x, pos.y)
+                    const [rotatedX, rotatedY] = rotatePoint(pos.x, pos.y, 0, 0, stamp.rotation);
+                    // Aggiunge la posizione centrale (in spazio canvas)
+                    handlesCanvas[key] = {
+                        x: stamp.x + rotatedX,
+                        y: stamp.y + rotatedY
+                    };
+                }
+                
+                // Salva le posizioni delle maniglie (in spazio canvas) sull'oggetto
+                stamp.handles = handlesCanvas;
+            } else {
+                // Se è testo, assicura che non ci siano maniglie
+                delete stamp.handles;
+            }
+            // *** FINE MODIFICA ***
+
+            // Disegna Maniglia di Rotazione (questa parte rimane fuori dall'if)
+            const handleBaseY = y - ROTATE_HANDLE_OFFSET;
+            const handleSize = ROTATE_HANDLE_SIZE;
+
+            // Linea
+            objCtx.beginPath();
+            objCtx.moveTo(0, y); // Dal centro del lato superiore
+            objCtx.lineTo(0, handleBaseY);
+            objCtx.strokeStyle = '#3b82f6';
+            objCtx.lineWidth = 1.5;
+            objCtx.stroke();
+            
+            // Cerchio
+            objCtx.beginPath();
+            objCtx.arc(0, handleBaseY, handleSize, 0, Math.PI * 2);
+            objCtx.fillStyle = 'white';
+            objCtx.strokeStyle = '#3b82f6';
+            objCtx.lineWidth = 2;
+            objCtx.fill();
+            objCtx.stroke();
+            
+            objCtx.restore();
+        }
+        
+        function getRotationHandlePosition(stamp) {
+            // Calcola la posizione (x, y) del centro della maniglia di rotazione
+            // 1. Punto base (non ruotato)
+            const baseX = stamp.x;
+            const baseY = stamp.y - stamp.height / 2 - ROTATE_HANDLE_OFFSET;
+            
+            // 2. Ruota il punto attorno al centro dello stamp
+            const [rotatedX, rotatedY] = rotatePoint(baseX, baseY, stamp.x, stamp.y, stamp.rotation);
+            return { x: rotatedX, y: rotatedY };
+        }
+
+        // --- FUNZIONI UTILITY ---
+
+        function updateBrushCursor() {
+            const size = brushSize.value;
+            brushCursor.style.width = `${size}px`;
+            brushCursor.style.height = `${size}px`;
+            
+            // Aggiorna anche il colore (trasparenza)
+            const color = isErasing ? 'rgba(255, 255, 255, 0.7)' : 'rgba(0, 0, 0, 0.3)';
+            const border = isErasing ? '1px solid #888' : 'none';
+            brushCursor.style.backgroundColor = color;
+            brushCursor.style.border = border;
+        }
+
+        function updateBrushCursorPosition(e) {
+            const { x, y } = getCoords(e);
+            brushCursor.style.left = `${x}px`;
+            brushCursor.style.top = `${y}px`;
+        }
+        
+        function rotatePoint(x, y, cx, cy, angle) {
+            // Ruota un punto (x, y) attorno a un centro (cx, cy) di un angolo (radianti)
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            const nx = (cos * (x - cx)) - (sin * (y - cy)) + cx;
+            const ny = (sin * (x - cx)) + (cos * (y - cy)) + cy;
+            return [nx, ny];
+        }
+
+        // --- GESTIONE CRONOLOGIA (Undo/Redo) ---
+        
+        function saveState(clearRedo = true) {
+            // Clona lo stato corrente per salvarlo
+            const stampsCopy = stamps.map(stamp => {
+                // Semplice clone superficiale
+                const copy = { ...stamp };
+                // Rimuove stato transient (le maniglie)
+                delete copy.handles; 
+                return copy;
+            });
+
+            const state = {
+                drawingDataURL: canvas.toDataURL(),
+                stamps: stampsCopy,
+                // Salva anche le impostazioni di disegno per la stabilizzazione
+                drawSettings: {
+                    strokeStyle: ctx.strokeStyle,
+                    lineWidth: ctx.lineWidth,
+                    globalCompositeOperation: ctx.globalCompositeOperation
+                }
+            };
+            
+            historyStack.push(state);
+            
+            if (clearRedo) {
+                redoStack = []; // Pulisce lo stack redo
+            }
+            
+            // Disattiva stabilizzazione (può essere usato solo subito dopo disegno)
+            stabilizeButton.disabled = true;
+            
+            updateHistoryButtons();
+        }
+
+        function restoreState(state) {
+            // 1. Ripristina disegno
+            const img = new Image();
+            img.onload = () => {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0);
+            };
+            img.src = state.drawingDataURL;
+            
+            // 2. Ripristina oggetti
+            // Clona di nuovo per evitare riferimenti condivisi
+            stamps = state.stamps.map(stamp => ({ ...stamp })); 
+            setSelected(null); // Deseleziona tutto
+            redrawObjectCanvas();
+        }
+
+        function undo() {
+            if (historyStack.length <= 1) return; // Non annullare lo stato iniziale
+            
+            // Salva lo stato corrente nello stack redo
+            const currentState = historyStack.pop();
+            redoStack.push(currentState);
+            
+            // Ripristina lo stato precedente
+            const prevState = historyStack[historyStack.length - 1];
+            restoreState(prevState);
+            
+            updateHistoryButtons();
+        }
+
+        function redo() {
+            if (redoStack.length === 0) return;
+            
+            // Prende lo stato da "rifare"
+            const nextState = redoStack.pop();
+            
+            // Ripristina
+            restoreState(nextState);
+            
+            // Rimettilo nello stack della cronologia
+            historyStack.push(nextState);
+            
+            updateHistoryButtons();
+        }
+        
+        function updateHistoryButtons() {
+            undoButton.disabled = historyStack.length <= 1; // Disabilitato se c'è solo lo stato iniziale
+            redoButton.disabled = redoStack.length === 0;
+        }
+
+        // --- GESTIONE STABILIZZAZIONE ---
+        
+        function stabilizeLastPath() {
+            if (historyStack.length <= 1 || lastRawPath.length === 0) return;
+            
+            // 1. Annulla l'ultimo disegno (che era mosso)
+            const lastState = historyStack.pop(); // Rimuove lo stato "mosso"
+            redoStack = []; // Non si può "rifare" una stabilizzazione
+            const prevState = historyStack[historyStack.length - 1];
+            restoreState(prevState); // Torna allo stato *prima* del disegno
+            
+            // 2. Calcola il percorso semplificato
+            const simplifiedPath = simplifyPath(lastRawPath, STABILIZE_TOLERANCE);
+            
+            if (simplifiedPath.length < 2) {
+                // Percorso troppo corto, non fare nulla, ma salva lo stato "pulito"
+                saveState();
+                lastRawPath = [];
+                return;
+            }
+            
+            // 3. Ridisegna il percorso semplificato e pulito
+            
+            // Usa le impostazioni (colore, spessore) dello stato che abbiamo rimosso
+            const settings = lastState.drawSettings;
+            if (settings) {
+                ctx.globalCompositeOperation = settings.globalCompositeOperation;
+                ctx.strokeStyle = settings.strokeStyle;
+                ctx.lineWidth = settings.lineWidth;
+            } else {
+                // Fallback (dovrebbe accadere solo se c'è un bug)
+                ctx.globalCompositeOperation = isErasing ? 'destination-out' : 'source-over';
+                ctx.strokeStyle = colorPicker.value;
+                ctx.lineWidth = brushSize.value;
+            }
+            
+            ctx.beginPath();
+            ctx.moveTo(simplifiedPath[0].x, simplifiedPath[0].y);
+            
+            // Disegna curve morbide (Bezier) tra i punti
+            for (let i = 1; i < simplifiedPath.length - 2; i++) {
+                const xc = (simplifiedPath[i].x + simplifiedPath[i + 1].x) / 2;
+                const yc = (simplifiedPath[i].y + simplifiedPath[i + 1].y) / 2;
+                ctx.quadraticCurveTo(simplifiedPath[i].x, simplifiedPath[i].y, xc, yc);
+            }
+            // Disegna gli ultimi due segmenti
+            if (simplifiedPath.length > 2) {
+                ctx.quadraticCurveTo(
+                    simplifiedPath[simplifiedPath.length - 2].x,
+                    simplifiedPath[simplifiedPath.length - 2].y,
+                    simplifiedPath[simplifiedPath.length - 1].x,
+                    simplifiedPath[simplifiedPath.length - 1].y
+                );
+            } else {
+                ctx.lineTo(simplifiedPath[1].x, simplifiedPath[1].y);
+            }
+            
+            ctx.stroke();
+            ctx.closePath();
+            
+            // 4. Salva il nuovo stato "stabilizzato"
+            saveState();
+            
+            lastRawPath = []; // Resetta il tracciato grezzo
+            stabilizeButton.disabled = true; // Disattiva
+        }
+
+        /* Algoritmo di Semplificazione Ramer-Douglas-Peucker
+         Usato per ridurre il numero di punti in una curva mantenendo la forma generale.
+        */
+        function simplifyPath(points, tolerance) {
+            if (points.length < 3) return points;
+
+            let dmax = 0;
+            let index = 0;
+            const end = points.length - 1;
+
+            for (let i = 1; i < end; i++) {
+                const d = perpendicularDistance(points[i], points[0], points[end]);
+                if (d > dmax) {
+                    index = i;
+                    dmax = d;
+                }
+            }
+
+            if (dmax > tolerance) {
+                const recResults1 = simplifyPath(points.slice(0, index + 1), tolerance);
+                const recResults2 = simplifyPath(points.slice(index, end + 1), tolerance);
+                return recResults1.slice(0, recResults1.length - 1).concat(recResults2);
+            } else {
+                return [points[0], points[end]];
+            }
+        }
+
+        function perpendicularDistance(pt, lineStart, lineEnd) {
+            let dx = lineEnd.x - lineStart.x;
+            let dy = lineEnd.y - lineStart.y;
+            
+            // Normalizza (evita divisione per zero se start == end)
+            const mag = Math.sqrt(dx * dx + dy * dy);
+            if (mag > 0) {
+                dx /= mag;
+                dy /= mag;
+            }
+            
+            const pvx = pt.x - lineStart.x;
+            const pvy = pt.y - lineStart.y;
+            
+            // Proiezione del punto sulla linea
+            const pvdot = dx * pvx + dy * pvy;
+            
+            // Punto sulla linea più vicino al pt
+            const ax = lineStart.x + pvdot * dx;
+            const ay = lineStart.y + pvdot * dy;
+
+            // Distanza
+            return Math.sqrt(Math.pow(ax - pt.x, 2) + Math.pow(ay - pt.y, 2));
+        }
+
+    </script>
+
+</body>
+</html>
+
